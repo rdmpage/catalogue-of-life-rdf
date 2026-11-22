@@ -6,6 +6,87 @@ error_reporting(E_ALL);
 
 require_once(__DIR__ . '/shared.php');
 
+//----------------------------------------------------------------------------------------
+// parse external identifiers which are comma-delimited lists of the 
+// form namespace:identifier. By defult we convert identifier value to a URI
+function external_identifiers ($value, $as_uri = true)
+{
+	$identifiers = [];
+
+	// identifiers are comma delimited
+	$ids = explode(",", $value);
+	
+	foreach ($ids as $id)
+	{
+		if (preg_match('/(?<namespace>[a-z]+):(?<id>.*)$/', $id, $m))
+		{
+			$namespace = $m['namespace'];
+			$identifier = $m['id'];
+			
+			switch ($namespace)
+			{
+	
+				case 'ipni':							
+					if ($as_uri)
+					{
+						$identifiers[$namespace][] = 'https://www.ipni.org/n/' . $identifier;					
+					}
+					else
+					{
+						$identifiers[$namespace][] = $identifier;
+					}
+					break;
+			
+			
+				case 'wfo':
+					// clean off taxon (why do we have a mix of names and taxa?)
+					// e.g. 7SMR wfo:wfo-0000120011-2026-06
+					$identifier = preg_replace('/-[0-9]{4}-[0-9]{2}$/', '', $identifier);
+					
+					if ($as_uri)
+					{
+						$identifiers[$namespace][] = 'https://list.worldfloraonline.org/' . $identifier;
+					}
+					else
+					{
+						$identifiers[$namespace][] = $identifier;
+					}
+					break;
+								
+				case 'wikidata':							
+					if ($as_uri)
+					{
+						$identifiers[$namespace][] = 'http://www.wikidata.org/entity/' . $identifier;					
+					}
+					else
+					{
+						$identifiers[$namespace][] = $identifier;
+					}
+					break;
+
+				case 'zoobank':							
+					if ($as_uri)
+					{
+						$identifiers[$namespace][] = 'https://zoobank.org/' . $identifier;					
+					}
+					else
+					{
+						$identifiers[$namespace][] = $identifier;
+					}
+					break;
+
+				default:
+					break;
+			}
+		}
+	}
+	
+	return $identifiers;
+}
+
+//----------------------------------------------------------------------------------------
+
+
 $debug = false;
 $debug = true;
 
@@ -103,7 +184,7 @@ while (!feof($file_handle))
 				$triples[] = [$s, $p, $o];					
 			}	
 			
-			// basionym
+			// basionym (this should be matched to a more specific vocabulary)
 			// [col:basionymID] => PZ6R		
 			if (isset($data->{'col:basionymID'}))
 			{			
@@ -124,6 +205,7 @@ while (!feof($file_handle))
 			// [col:namePublishedInPageLink] => https://www.biodiversitylibrary.org/page/33707833
 			if (isset($data->{'col:namePublishedInPageLink'}))
 			{
+				// include only BHL
 				if (preg_match('/www.biodiversitylibrary.org/', $data->{'col:namePublishedInPageLink'}))
 				{			
 					$p = 'https://schema.org/isBasedOn';
@@ -136,6 +218,7 @@ while (!feof($file_handle))
 			// sometimes this is a link to a name database that has persistent identifiers
 			if (isset($data->{'col:link'}))
 			{
+				// Index Fungorum
 				// [col:link] => http://www.indexfungorum.org/Names/NamesRecord.asp?RecordID=170970				
 				if (preg_match('/https?:\/\/www.indexfungorum.org\/Names\/NamesRecord.asp\?RecordID=(\d+)/', $data->{'col:link'}, $m))
 				{
@@ -144,6 +227,7 @@ while (!feof($file_handle))
 					$triples[] = [$s, $p, $o];
 				}
 				
+				// DSM
 				// col:link] => https://doi.org/10.83108/rn.785479
 				if (preg_match('/https?:\/\/doi.org\/10.83108\/rn/', $data->{'col:link'}, $m))
 				{
@@ -151,46 +235,25 @@ while (!feof($file_handle))
 					$o = nice_uri($data->{'col:link'});					
 					$triples[] = [$s, $p, $o];
 				}
-			
-				/*
-				$p = 'https://schema.org/seeAlso';
-				$o = nice_uri($data->{'col:link'});					
-				$triples[] = [$s, $p, $o];
-				*/
 			}
 			
 			// name in other taxonomic databases
 			if (isset($data->{'col:alternativeID'}))
 			{
-				$alternative_ids = explode(",", $data->{'col:alternativeID'});
-				foreach ($alternative_ids as $alternative_id)
+				$as_uri = true;
+				$identifiers = external_identifiers($data->{'col:alternativeID'}, $as_uri);
+				
+				foreach ($identifiers as $namespace => $ids)
 				{
-					if (preg_match('/(?<namespace>[a-z]+):(?<id>.*)$/', $alternative_id, $m))
+					foreach ($ids as $id)
 					{
-						switch ($m['namespace'])
+						if ($as_uri)
 						{
-							case 'wfo':
-								// clean off taxon (why do we have a mix of names and taxa?)
-								// e.g. 7SMR wfo:wfo-0000120011-2026-06
-								$identifier = $m['id'];
-								$id = preg_replace('/-[0-9]{4}-[0-9]{2}$/', '', $identifier);
-								
-								$p = 'https://schema.org/sameAs';
-								$o = nice_uri('https://list.worldfloraonline.org/' . $identifier);					
-								$triples[] = [$s, $p, $o];
-								break;
-								
-							case 'wikidata':							
-								$p = 'https://schema.org/sameAs';
-								$o = nice_uri('http://www.wikidata.org/entity/' . $m['id']);					
-								$triples[] = [$s, $p, $o];														
-								break;
-
-							default:
-								break;
-						
+							$p = 'https://schema.org/sameAs';
+							$o = nice_uri($id);					
+							$triples[] = [$s, $p, $o];					
 						}
-					}				
+					}
 				}
 			}
 			
@@ -198,30 +261,22 @@ while (!feof($file_handle))
 			// col:nameAlternativeID
 			if (isset($data->{'col:nameAlternativeID'}))
 			{
-				if (preg_match('/(?<namespace>[a-z]+):(?<id>.*)$/', $data->{'col:nameAlternativeID'}, $m))
+				$as_uri = true;
+				$identifiers = external_identifiers($data->{'col:nameAlternativeID'}, $as_uri);
+				
+				foreach ($identifiers as $namespace => $ids)
 				{
-					switch ($m['namespace'])
+					foreach ($ids as $id)
 					{
-						case 'ipni':							
+						if ($as_uri)
+						{
 							$p = 'https://schema.org/sameAs';
-							$o = nice_uri('https://www.ipni.org/n/' . $m['id']);					
-							$triples[] = [$s, $p, $o];														
-							break;
-							
-						// [col:nameAlternativeID] => zoobank:be8d39f1-a554-40b0-851f-52293af494c3
-						case 'zoobank':							
-							$p = 'https://schema.org/sameAs';
-							$o = nice_uri('https://zoobank.org/' . $m['id']);					
-							$triples[] = [$s, $p, $o];														
-							break;
-					
-						default:
-							break;
-					
+							$o = nice_uri($id);					
+							$triples[] = [$s, $p, $o];					
+						}
 					}
-				}				
-			}
-			
+				}
+			}			
 			
 			$output = dump_triples($triples);			
 			echo $output . "\n";			
