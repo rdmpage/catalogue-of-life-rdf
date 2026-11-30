@@ -4,6 +4,20 @@
 
 // Source is modelled as a dataset
 
+// The CoL YAML can have some *cough* interetsing properties
+
+/*
+
+e.g. 100954.yaml
+
+creator:
+  - family: Don E. Wilson
+  - family: Russell A. Mittermeier
+  - given: Jr
+    family: Thomas E. Lacher
+
+*/
+
 error_reporting(E_ALL);
 
 require_once(__DIR__ . '/shared.php');
@@ -12,6 +26,7 @@ require_once(__DIR__ . '/vendor/autoload.php');
 use Symfony\Component\Yaml\Yaml;
 
 $debug = false;
+//$debug = true;
 
 // CoL
 $basedir = '2026-05-15_xr_coldp/source';
@@ -21,6 +36,9 @@ $files = scandir($basedir);
 if ($debug)
 {
 	$files=['1005.yaml'];
+	$files=['100954.yaml'];
+	$files=['277842.yaml'];
+	//$files=['316677.yaml'];
 }
 
 foreach ($files as $filename)
@@ -79,12 +97,25 @@ foreach ($files as $filename)
 					$triples[] = [$s, $p, $o];					
 					break;
 					
+					// Many of these images seem to no longer be online :(
 				case 'logo':
 					$p = 'https://schema.org/image';
 					$o = nice_uri($value);
 					
 					$triples[] = [$s, $p, $o];					
 					break;
+					
+					/*
+					// treat these as repeated values so we can search on them
+				case 'keyword':
+					foreach ($value as $v)
+					{
+						$p = 'https://schema.org/keywords';
+						$o = $o = '"' . nice_literal($v) . '"';
+						$triples[] = [$s, $p, $o];
+					}
+					break;
+					*/
 										
 					// we have set Yaml::PARSE_DATETIME flag so this should be a DateTime object
 				case 'issued':
@@ -104,57 +135,42 @@ foreach ($files as $filename)
 				case 'editor':					
 					foreach ($value as $index => $agent)
 					{
-						// invent an identifier
-						$agent_id = $s . '#' . md5(json_encode($agent));
-					
-						if (isset($agent['given']) && isset($agent['family']))
-						{							
-							// Might have an ORCID, which we will use as the identifier
-							if (isset($agent['orcid']))
-							{
-								$agent_id = 'https://orcid.org/' . $agent['orcid'];
-							}
-							
-							// person
-							$p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-							$o = 'https://schema.org/Person';
-							$triples[] = [$agent_id , $p, $o];																					
-							
-							// names (these values may end up being repeated throught the triple store)
-							$p = 'https://schema.org/givenName';
-							$o = '"' . nice_literal($agent['given']) . '"';
-							$triples[] = [$agent_id , $p, $o];
+						$agent_id = agent_to_triples($triples, $s, $agent);
 
-							$p = 'https://schema.org/familyName';
-							$o = '"' . nice_literal($agent['family']) . '"';
-							$triples[] = [$agent_id , $p, $o];
-						}
-						else
-						{
-							// Might have a ROR, which we will use as the identifier
-							if (isset($agent['rorid']))
-							{
-								$agent_id = 'https://ror.org/' . $agent['rorid'];
-							}
-						
-							// organisation
-							$p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-							$o = 'https://schema.org/Organization'; // note the "z"
-							$triples[] = [$agent_id , $p, $o];		
-							
-							if (isset($agent['organisation']))
-							{
-								// name (this value may end up being repeated throught the triple store)
-								$p = 'https://schema.org/name';
-								$o = '"' . nice_literal($agent['organisation']) . '"';
-								$triples[] = [$agent_id , $p, $o];
-							}																			
-						}
-						
 						// link to dataset (now that we have agent id
 						$p = 'https://schema.org/' . $key;
 						$o = nice_uri($agent_id);
 						$triples[] = [$s, $p, $o];																				
+					}
+					break;
+					
+				case 'publisher':
+					// handle Plazi
+					if (isset($value['url']))
+					{
+						if (preg_match('/plazi.org/', $value['url']))
+						{
+							if (isset($source['description']) && $source['description'] != '')
+							{
+								$parts = explode("\n", $source['description']);
+								//print_r($parts);
+								
+								if (preg_match('/This\s+dataset.*((DOI:\s*|doi:\s*|https?:\/\/(dx\.)?doi.org\/)(?<doi>10\.[0-9]{4,}(?:\.[0-9]+)*(?:\/|%2F)(?:(?![\"&\'])\S)+))/', $parts[0], $m))
+								{
+									//print_r($m);
+									
+									$doi = $m['doi'];
+									
+									// clean
+									$doi = preg_replace('/[,]$/', '', $doi);
+									$doi = strtolower($doi);
+									
+									$p = 'https://schema.org/isBasedOn';
+									$o = nice_uri('https://doi.org/' . $doi);
+									$triples[] = [$s, $p, $o];																												
+								}							
+							}
+						}
 					}
 					break;
 						

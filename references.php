@@ -15,7 +15,6 @@
 // The CSL parsing in CoL is often unreliable, dates and authors can be missing, containers
 // can include volume and page numbers.
 
-
 error_reporting(E_ALL);
 
 require_once(__DIR__ . '/shared.php');
@@ -62,13 +61,22 @@ while (!feof($file_handle))
 	
 		$triples = [];	
 		
-		// everything is a creative work
-		$s = 'https://www.checklistbank.org/dataset/' . $datsetkey  . '/reference/' . $obj->id;
+		// source dataset
+		$datset_uri = 'https://www.checklistbank.org/dataset/' . $datsetkey;
+		
+		// URI is URL of reference that resolves in ChecklistBank
+		// every references is a creative work, 
+		$s = $datset_uri . '/reference/' . $obj->id;
 		$p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 		$o = 'https://schema.org/CreativeWork';
 	
-		$triples[] = [$s, $p, $o];	
+		$triples[] = [$s, $p, $o];		
 		
+		// reference is part of dataset	
+		$p = 'https://schema.org/isPartOf';
+		$o = $datset_uri;
+	
+		$triples[] = [$s, $p, $o];		
 		
 		// date
 		if (isset($obj->issued) && isset($obj->issued->{'date-parts'}) && isset($obj->issued->{'date-parts'}[0]))
@@ -84,52 +92,24 @@ while (!feof($file_handle))
 		{
 			foreach ($obj->author as $index => $agent)
 			{
-				if (isset($agent->given) && isset($agent->family))
-				{		
-					$agent_id = $s . '#' . md5(json_encode($agent));				
-					
-					// person
-					$p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-					$o = 'https://schema.org/Person';
-					$triples[] = [$agent_id , $p, $o];																					
-					
-					// names (these values may end up being repeated throught the triple store)
-					$p = 'https://schema.org/givenName';
-					$o = '"' . nice_literal($agent->given) . '"';
-					$triples[] = [$agent_id , $p, $o];
+				// note use of dataset URI as context, so authors that lack PIDs but
+				// have the same name within the same dataset will be treated as the same
+				$agent_id = agent_to_triples($triples, $datset_uri, $agent, $debug);
 
-					$p = 'https://schema.org/familyName';
-					$o = '"' . nice_literal($agent->family) . '"';
-					$triples[] = [$agent_id , $p, $o];
-					
-					// link to dataset (now that we have agent id
-					$p = 'https://schema.org/creator';
-					$o = nice_uri($agent_id);
-					$triples[] = [$s, $p, $o];																									
-				}
+				$p = 'https://schema.org/creator';
+				$o = nice_uri($agent_id);
+				$triples[] = [$s, $p, $o];																									
 			}
 		}
 		
 		// title
 		if (isset($obj->title))
 		{
-			if (isset($obj->author) || isset($obj->issude))
-			{
-				// parsed reference
-				$p = 'https://schema.org/name';
-				$o = '"' . nice_literal($obj->title) . '"';
-				
-				$triples[] = [$s, $p, $o];		
-			}
-			else
-			{
-				// unparsed reference
-				$p = 'https://schema.org/description';
-				$o = '"' . nice_literal($obj->title) . '"';
-				
-				$triples[] = [$s, $p, $o];				
-			}		
-		
+			// parsed reference
+			$p = 'https://schema.org/name';
+			$o = '"' . nice_literal($obj->title) . '"';
+			
+			$triples[] = [$s, $p, $o];		
 		}
 		
 		// page (often not properly parsed)
@@ -144,27 +124,29 @@ while (!feof($file_handle))
 		// container-title (often not properly parsed)
 		if (isset($obj->{'container-title'}))
 		{
-			if (isset($obj->title))
-			{
-				// reference is at least partially parsed
-				if (isset($obj->volume) || isset($obj->page))
-				{
-					// assume container-title is an actual container
-				}
-				else
-				{
-					// assume container title has not been parsed
-					
-				}
-			}
-			else
-			{
-				// we don't have a title so treat this as description 
-				$p = 'https://schema.org/description';
-				$o = '"' . nice_literal($obj->{'container-title'}) . '"';
-				
-				$triples[] = [$s, $p, $o];							
-			}
+			// Dataset level hash for container URI (we don't have ISSNs, for example)
+			// This means URI is lilely to group containers that are the same (i.e., 
+			// same name in same dataset)
+			$continer_uri = $datset_uri . '/#/' . md5($obj->{'container-title'});
+			
+			// We do't know if the container is a journal, a book, or what, so
+			// treat it as a generuic creative work 
+			$p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+			$o = 'https://schema.org/CreativeWork';
+			
+			$triples[] = [$continer_uri, $p, $o];	
+			
+			// container name
+			$p = 'https://schema.org/name';
+			$o = '"' . nice_literal($obj->{'container-title'}) . '"';
+			
+			$triples[] = [$continer_uri, $p, $o];	
+						
+			// reference is part of the container
+			$p = 'https://schema.org/isPartOf';
+			$o = nice_uri($continer_uri);
+
+			$triples[] = [$s, $p, $o];							
 		}
 		
 		if (isset($obj->DOI))
@@ -173,6 +155,14 @@ while (!feof($file_handle))
 			$o = nice_uri('https://doi.org/' . $obj->DOI);
 			
 			$triples[] = [$s, $p, $o];
+			
+			/*			
+			// store as property bibo:doi			
+			$p = 'http://purl.org/ontology/bibo/doi';
+			$o = nice_literal($obj->DOI);
+			
+			$triples[] = [$s, $p, $o];	
+			*/		
 		}
 		
 		if (isset($obj->URL))
@@ -188,18 +178,16 @@ while (!feof($file_handle))
 			
 			$triples[] = [$s, $p, $o];
 		}
-		
-		
+				
 		$output = dump_triples($triples);			
-		echo $output . "\n";
-		
+		echo $output . "\n";		
 	}
 
 	$row_count++;
 	
 	if ($debug)
 	{
-		if ($row_count == 100)
+		if ($row_count == 10000)
 		{
 			exit();
 		}

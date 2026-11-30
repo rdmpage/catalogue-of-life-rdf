@@ -130,7 +130,117 @@ function dump_triples($triples)
 	}		
 	
 	return $output;
-}		
+}
+
+
+//----------------------------------------------------------------------------------------
+// Agents are either people or organisations, and may have persistent
+// identifiers
+function agent_to_triples(&$triples, $base_uri, $agent, $debug = false)
+{
+	if ($debug)
+	{
+		$n = count($triples);
+	}
+
+	if (is_object($agent))
+	{
+		$agent = (array)$agent;
+	}
+
+	// URI for agent 
+	$agent_uri = '';
+	
+	// ORCID?
+	if ($agent_uri == '')
+	{
+		if (isset($agent['orcid']))
+		{
+			$agent_uri = 'https://orcid.org/' . $agent['orcid'];
+		}	
+	}
+	
+	// ROR?
+	if ($agent_uri == '')
+	{
+		if (isset($agent['rorid']))
+		{
+			$agent_uri = 'https://ror.org/' . $agent['rorid'];
+		}
+	}
+
+	// fragment identifier using MD5 hash of object
+	if ($agent_uri == '')
+	{
+		$agent_uri = $base_uri . '#' . md5(json_encode($agent));
+	}
+	
+	if (isset($agent['given']) || isset($agent['family']) || isset($agent['literal']))
+	{		
+		// person
+		$p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+		$o = 'https://schema.org/Person';
+		$triples[] = [$agent_uri , $p, $o];			
+		
+		$name_parts = [];	
+		
+		if (isset($agent['given']))
+		{		
+			$name_parts[] = $agent['given'];
+		
+			$p = 'https://schema.org/givenName';
+			$o = '"' . nice_literal($agent['given']) . '"';
+			$triples[] = [$agent_uri , $p, $o];
+		}
+
+		if (isset($agent['family']))
+		{		
+			$name_parts[] = $agent['family'];
+			$p = 'https://schema.org/familyName';
+			$o = '"' . nice_literal($agent['family']) . '"';
+			$triples[] = [$agent_uri , $p, $o];
+		}
+		
+		if (isset($agent['literal']))
+		{		
+			$p = 'https://schema.org/name';
+			$o = '"' . nice_literal($agent['literal']) . '"';
+			$triples[] = [$agent_uri , $p, $o];
+		}
+		else
+		{
+			$name = join(" ", $name_parts);
+			$p = 'https://schema.org/name';
+			$o = '"' . nice_literal($name ) . '"';
+			$triples[] = [$agent_uri , $p, $o];	
+		}
+	}	
+	elseif (isset($agent['organisation']))
+	{
+		// organisation
+		$p = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+		$o = 'https://schema.org/Organization'; // note the "z"
+		$triples[] = [$agent_uri , $p, $o];		
+		
+		$p = 'https://schema.org/name';
+		$o = '"' . nice_literal($agent['organisation']) . '"';
+		$triples[] = [$agent_uri , $p, $o];
+	}
+	
+	if ($debug)
+	{
+		if (count($triples) == $n)
+		{
+			echo "No triples for this agent\n";
+			print_r($agent);
+			exit();
+		}
+	}
+	
+	return $agent_uri;
+}
+
+		
 
 
 
